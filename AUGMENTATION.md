@@ -35,6 +35,8 @@ Both preprocessing pipelines already normalize position and size. NIST stretches
 
 ## Results (test set)
 
+Single run (seed 0). The MLP rows are rechecked over 5 seeds [below](#mlp-over-5-seeds).
+
 | Model | Dataset | No aug | Aug | Δ | Chosen |
 |---|---|---|---|---|---|
 | Softmax | OptDigits | 95.16% | 95.27% | +0.1 | wobble |
@@ -47,6 +49,36 @@ Main changes in the confusions:
 - **MLP OptDigits:** every digit improved, most of all 8 (89.1 → 95.4%), 3 (90.7 → 94.5%) and 7 (90.5 → 93.9%). Errors fell for 8→1 (8 → 3), 3→8 (5 → 1) and 8→9 (6 → 4).
 - **MLP PenDigits:** 1 got worse (98.1 → 94.8%). The pairs from the baseline (0→8, 7→4) didn't change.
 - **Softmax:** both datasets' confusion patterns are almost the same as the baseline's (PenDigits still has 1→5: 53 → 57 and 0→8: 38 → 39).
+
+### MLP over 5 seeds
+
+The single-seed numbers above can be lucky or unlucky, so we reran both MLPs with seeds 0–4. The seed changes the weight initialization, the augmented copies and which copy is drawn each epoch. The writer split is fixed. Results are in `results/augment/mlp_*_seeds*.json`.
+
+**Test accuracy** (mean ± std over 5 seeds; Δ is the paired difference from no augmentation):
+
+| Dataset | No aug | Aug | Δ | Seeds improved |
+|---|---|---|---|---|
+| OptDigits | 96.29 ± 0.50% | wobble: **97.79 ± 0.26%** | **+1.49 ± 0.32** | 5/5 |
+| PenDigits | 97.06 ± 0.27% | wobble: 97.19 ± 0.25% | +0.14 ± 0.34 | 4/5 |
+| PenDigits | 97.06 ± 0.27% | rotate: 97.27 ± 0.27% | +0.22 ± 0.28 | 4/5 |
+
+**Validation accuracy** (mean ± std over 5 seeds):
+
+| Transform | OptDigits | PenDigits |
+|---|---|---|
+| none | 97.48 ± 0.42% | 98.24 ± 0.42% |
+| rotate | 98.35 ± 0.12% | **98.57 ± 0.18%** |
+| shear | 98.01 ± 0.24% | 98.45 ± 0.15% |
+| wobble | **98.90 ± 0.22%** | 98.38 ± 0.39% |
+| thickness / order | 97.84 ± 0.21% (thickness) | 97.50 ± 0.17% (order) |
+| all, strength 0.5 | 98.67 ± 0.21% | 97.82 ± 0.33% |
+| all, strength 1 | 98.88 ± 0.16% | 97.74 ± 0.24% |
+| all, strength 1.5 | 98.54 ± 0.12% | 97.64 ± 0.14% |
+
+- **OptDigits: the gain is real, but smaller than one run suggested.** Wobble improved every seed, by +1.49 ± 0.32 points. The single-seed +2.1 was inflated because seed 0 had the weakest baseline (95.55%).
+- **PenDigits: no clear gain.** The best transform on validation (rotate) adds +0.22 ± 0.28 points on test, smaller than the variation between seeds.
+- **Seed spread:** augmentation also roughly halves how much results vary between seeds, so models trained with it are more stable.
+- **Stroke order is the worst transform on every seed.**
 
 ## Figures
 
@@ -72,16 +104,17 @@ Rows are true digits and columns are predictions. The bold diagonal counts corre
 ## Evaluation
 
 - **Augmentation helps when the model has spare capacity and overfits.**
-  - The OptDigits MLP has the smallest training set (1,934 digits) and the largest train–validation gap. It gained 2.1 points, its biggest improvement so far.
+  - The OptDigits MLP has the smallest training set (1,934 digits) and the largest train–validation gap. It gained +1.49 ± 0.32 points over 5 seeds, better on every seed, making it the best OptDigits model so far.
   - This weakens the report's idea that OptDigits is limited by its 8×8 features: much of the gap came from too little varied training data.
 - **Softmax doesn't benefit.** It underfits (the baseline's best λ was 0), and augmentation is a form of regularization, so it has nothing to fix.
-- **Wobble is the most useful transform.** It was chosen in all four cases. Local shape variation matters more than global slant or rotation, because both datasets already normalize much of the global variation.
-- **Shuffling stroke order hurts** (−3 to −4 points on validation for both models). Writers are consistent about stroke order, so made-up orders look unlike real test data. Errors caused by stroke order need a different representation, not augmentation.
-- **PenDigits gains are within noise.** The validation differences are a handful of digits out of 1,497, from one random seed. The test result (−0.4) is no evidence of a real effect in either direction.
+- **Which transform works depends on the data.** For OptDigits, wobble (or all transforms together) is best: local shape changes matter most once NIST has removed position and size. For PenDigits, rotation is best on validation, though the gain is small.
+- **Shuffling stroke order hurts:** −3.7 points on validation for softmax, −0.7 for the MLP (5-seed average). Writers are consistent about stroke order, so made-up orders look unlike real test data. Errors caused by stroke order need a different representation, not augmentation.
+- **PenDigits gains are small at best.** Over 5 seeds, the best transform (rotate) beats no augmentation on test by +0.22 ± 0.28 points. That is within the variation between seeds. Most PenDigits errors (0→8, 7→4) aren't caused by the variation these transforms add.
 
 ## Limitations and next steps
 
-- Every result uses one seed. Rerun the PenDigits MLP over several seeds before drawing conclusions.
+- The softmax results come from one seed, but softmax training is deterministic apart from the augmented copies.
+- The OptDigits figures and the single-seed table above are from seed 0, which happens to show a larger gain than the 5-seed average.
 - The MLP's best epochs (962 and 973) are close to the 1,000 cap, so more epochs may help.
 - λ wasn't retuned with augmentation on. Augmentation already regularizes, so a smaller λ may now be better.
 - OptDigits validation shares writers with training, so its validation scores are optimistic.
@@ -104,3 +137,4 @@ python3 -m src.run_mlp_aug        # MLP experiment, ~6 min, needs torch
 | `src/run_softmax_aug.py` | Softmax experiment (4 fixed augmented copies per digit) |
 | `src/mlp.py` | 128→64 MLP, L2, full-batch Adam, best-epoch selection |
 | `src/run_mlp_aug.py` | MLP experiment (fresh augmented copy each epoch) plus the matching no-aug baseline |
+| `src/run_mlp_seeds.py` | Repeats the MLP experiment over several seeds (`python3 -m src.run_mlp_seeds optdigits --seeds 5 --test wobble@1`, ~10 min) |
