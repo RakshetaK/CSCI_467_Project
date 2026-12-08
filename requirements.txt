@@ -1,3 +1,5 @@
 numpy
 matplotlib
 pillow
+torch 
+seaborn
