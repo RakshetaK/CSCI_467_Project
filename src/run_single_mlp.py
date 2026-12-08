@@ -1,7 +1,65 @@
+"""Train one MLP configuration and evaluate on official and custom test data.
+
+Run from the project root (the folder containing src).
+
+Original MLP — two hidden layers, no augmentation:
+    python -m src.run_single_mlp --dataset pendigits --model original --augmentation none --lr 0.001 --l2 0.00001 --extra-test custom_pendigits_test.csv --output results/pendigits_original
+
+Dropout MLP — three hidden layers, rotation augmentation:
+    python -m src.run_single_mlp --dataset pendigits --model dropout --dropout 0.1 --augmentation rotate@1 --lr 0.001 --l2 0.00001 --extra-test custom_pendigits_test.csv --output results/pendigits_dropout
+
+To also save misclassified examples, append:
+    --visualize-errors
+
+Options:
+    --dataset           optdigits or pendigits (required).
+    --model             original or dropout (default: original).
+    --augmentation      Augmentation label, e.g. none or rotate@1
+                        (default: none).
+    --lr                Learning rate (required).
+    --l2                L2 regularization strength (required).
+    --dropout           Dropout probability for the dropout model
+                        (default: 0.1).
+    --epochs            Maximum development training epochs (default: 1000).
+    --seed              Random seed (default: E.SEED).
+    --extra-test        Additional test file path (required).
+    --extra-normalized  Use if custom features are already normalized.
+    --delimiter         Custom file delimiter (default: comma).
+                        Use --delimiter whitespace for spaces or tabs.
+    --output            New output directory; must not already exist.
+    --visualize-errors  Save misclassified examples (disabled by default).
+
+Custom test file:
+    No header; the final column contains the digit label (0-9).
+    OptDigits requires 64 feature columns; PenDigits requires 16.
+    Features are normalized using the official dataset's scale unless
+    --extra-normalized is supplied.
+
+    Error visualization expects 1,250 custom examples in writer order:
+    rows 1-250: writer 1, 251-500: writer 2, ..., 1001-1250: writer 5.
+
+Training and evaluation:
+    Select the epoch with lowest loss on the normal development split.
+    Retrain on all official training data for that number of epochs.
+    Evaluate on the official test set and the separate custom test set.
+    Neither test set is used for training or model selection.
+
+Outputs:
+    results.json
+    loss_vs_epoch.png
+    official_confusion.png
+    additional_confusion.png
+
+    With --visualize-errors:
+        official_test_misclassified/errors.csv and paginated images.
+        custom_test_misclassified/errors.csv and paginated images.
+"""
 
 """Train one MLP configuration and evaluate on two test sets."""
 import argparse
 import json
+import csv
+import math
 from importlib import import_module
 from pathlib import Path
 
@@ -102,6 +160,140 @@ def evaluate(model_api, model, X, y):
         "confusion_matrix": confusion.tolist(),
     }
 
+def visualize_misclassified(
+    model_api,
+    model,
+    X,
+    y,
+    dataset,
+    output_dir,
+    split,
+    writer_ids=None,
+):
+    """Save all errors as paginated images and a CSV."""
+    prediction = np.asarray(model_api.predict(model, X))
+    y = np.asarray(y)
+
+    if writer_ids is not None and len(writer_ids) != len(y):
+        raise ValueError("Writer IDs must match the number of examples.")
+
+    errors = np.flatnonzero(prediction != y)
+
+    folder = output_dir / f"{split}_misclassified"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    # Record every error, even when there are too many for one image.
+    with (folder / "errors.csv").open("w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow([
+            "example_number",
+            "writer",
+            "true_digit",
+            "predicted_digit",
+        ])
+
+        for index in errors:
+            writer.writerow([
+                int(index + 1),
+                int(writer_ids[index]) if writer_ids is not None else "",
+                int(y[index]),
+                int(prediction[index]),
+            ])
+
+    print(
+        f"{split}: {len(errors)} misclassified out of {len(y)}",
+        flush=True,
+    )
+
+    if writer_ids is not None:
+        for writer_id in np.unique(writer_ids):
+            mask = writer_ids == writer_id
+            count = int(np.sum(mask))
+            incorrect = int(np.sum(prediction[mask] != y[mask]))
+            print(
+                f"  Writer {writer_id}: "
+                f"{incorrect}/{count} misclassified "
+                f"({1 - incorrect / count:.2%} accuracy)"
+            )
+
+    if len(errors) == 0:
+        return
+
+    per_page = 25
+    columns = 5
+    pages = math.ceil(len(errors) / per_page)
+
+    for page in range(pages):
+        indices = errors[page * per_page:(page + 1) * per_page]
+        rows = math.ceil(len(indices) / columns)
+
+        fig, axes = plt.subplots(
+            rows,
+            columns,
+            figsize=(15, rows * 3),
+            squeeze=False,
+        )
+
+        for ax in axes.flat:
+            ax.axis("off")
+
+        for ax, index in zip(axes.flat, indices):
+            features = np.asarray(X[index])
+
+            if dataset == "optdigits":
+                # Official OptDigits features: 64 values in row order.
+                ax.imshow(
+                    features.reshape(8, 8),
+                    cmap="gray_r",
+                    interpolation="nearest",
+                    vmin=0,
+                    vmax=1,
+                )
+
+            elif dataset == "pendigits":
+                # PenDigits features: x1, y1, ..., x8, y8.
+                points = features.reshape(8, 2)
+                ax.plot(
+                    points[:, 0],
+                    points[:, 1],
+                    "-o",
+                    color="black",
+                    linewidth=2,
+                    markersize=3,
+                )
+
+                # Green marks the start; red marks the end.
+                ax.scatter(
+                    points[0, 0], points[0, 1],
+                    color="green", s=35, zorder=3,
+                )
+                ax.scatter(
+                    points[-1, 0], points[-1, 1],
+                    color="red", s=35, zorder=3,
+                )
+                ax.set_aspect("equal", adjustable="box")
+                ax.margins(0.15)
+
+            title = (
+                f"Example {index + 1}\n"
+                f"True: {y[index]} | Predicted: {prediction[index]}"
+            )
+
+            if writer_ids is not None:
+                title += f"\nWriter {writer_ids[index]}"
+
+            ax.set_title(title, fontsize=10)
+
+        fig.suptitle(
+            f"{dataset}: {split.replace('_', ' ')} misclassifications "
+            f"— page {page + 1}/{pages}",
+            fontsize=14,
+        )
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+
+        path = folder / f"errors_page_{page + 1:03d}.png"
+        fig.savefig(path, dpi=200, bbox_inches="tight")
+        plt.close(fig)
 
 def run(args):
     # Load only the selected model implementation.
@@ -151,6 +343,14 @@ def run(args):
         f"lr={args.lr:g}, l2={args.l2:g}",
         flush=True,
     )
+
+    if len(y_extra) != 5 * 250:
+        raise ValueError(
+        "Expected 1,250 custom examples: "
+        "250 consecutive examples for each writer, 1–5."
+    )
+
+    writer_ids = np.repeat(np.arange(1, 6), 250)
 
     # Stage 1: select the training duration on normal validation data.
     development_model = model_api.train(
@@ -228,6 +428,36 @@ def run(args):
     # Require a fresh directory to avoid overwriting another run.
     args.output.mkdir(parents=True, exist_ok=False)
 
+    if args.visualize_errors:
+        if len(y_extra) != 1250:
+            raise ValueError(
+                "Expected 1,250 custom examples: "
+                "250 consecutive examples per writer, 1–5."
+            )
+
+        writer_ids = np.repeat(np.arange(1, 6), 250)
+
+        visualize_misclassified(
+            model_api,
+            final_model,
+            S["X_te"] / S["scale"],
+            S["y_te"],
+            dataset=args.dataset,
+            output_dir=args.output,
+            split="official_test",
+        )
+
+        visualize_misclassified(
+            model_api,
+            final_model,
+            X_extra,
+            y_extra,
+            dataset=args.dataset,
+            output_dir=args.output,
+            split="custom_test",
+            writer_ids=writer_ids,
+        )
+
     plot_loss(development_model, args)
     
     (args.output / "results.json").write_text(
@@ -291,7 +521,11 @@ if __name__ == "__main__":
         required=True,
         help="New output directory for this run.",
     )
-
+    parser.add_argument(
+    "--visualize-errors",
+    action="store_true",
+    help="Save misclassified examples for both test sets.",
+    )
     args = parser.parse_args()
 
     if args.lr <= 0:
