@@ -136,5 +136,6 @@ python3 -m src.run_mlp_aug        # MLP experiment, ~6 min, needs torch
 | `src/aug_experiment.py` | Shared code: splits, candidate augmentations, validation selection, test metrics |
 | `src/run_softmax_aug.py` | Softmax experiment (4 fixed augmented copies per digit) |
 | `src/mlp.py` | 128→64 MLP, L2, full-batch Adam, best-epoch selection |
+| `src/mlp_dropout.py` | 128→64→32 MLP, L2, full-batch Adam, dropout, best-epoch selection |
 | `src/run_mlp_aug.py` | MLP experiment (fresh augmented copy each epoch) plus the matching no-aug baseline |
 | `src/run_mlp_seeds.py` | Repeats the MLP experiment over several seeds (`python3 -m src.run_mlp_seeds optdigits --seeds 5 --test wobble@1`, ~10 min) |

@@ -16,9 +16,10 @@ from pathlib import Path
 
 import numpy as np
 
-from src import augment, mlp
+
+from src import augment
 from src import aug_experiment as E
-from src.run_mlp_aug import EPOCHS, HYPER, K
+from src.run_mlp_aug import EPOCHS, HYPER, K, select_model
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "results" / "augment"
 
@@ -28,7 +29,13 @@ def views(S, idx, cfg, seed):
     return augment.augment_pool(S["name"], S["raw"], S["y_full"], idx, cfg, k, seed) / S["scale"]
 
 
-def run(name, seeds, tested, only_tested=False, tag=""):
+def run(name, seeds, tested, only_tested=False, tag="",
+        model_name="original", dropout=0.1):
+    mlp, train_kwargs = select_model(model_name, dropout)
+
+    out_dir = OUT_DIR
+    if model_name == "dropout":
+        out_dir = OUT_DIR / f"dropout_3hidden_p{dropout:g}"
     tested = ["none"] + [t for t in tested if t != "none"]
     hp = HYPER[name]
     S = E.load_splits(name)
@@ -45,13 +52,13 @@ def run(name, seeds, tested, only_tested=False, tag=""):
     for seed in seeds:
         for label, cfg in cands.items():
             model = mlp.train(views(S, S["train_idx"], cfg, seed), y_tr, hp["lr"], hp["l2"],
-                              EPOCHS, X_val, y_val, seed=seed)
+                              EPOCHS, X_val, y_val, seed=seed, **train_kwargs)
             val_acc, val_loss = mlp.val_scores(model, X_val, y_val)
             row = {"seed": seed, "label": label, "val_acc": val_acc, "val_loss": val_loss,
                    "best_epoch": model.best_epoch}
             if label in tested:
                 final = mlp.train(views(S, full, cfg, seed), S["y_full"], hp["lr"], hp["l2"],
-                                  model.best_epoch, seed=seed)
+                                  model.best_epoch, seed=seed, **train_kwargs)
                 y_pred = mlp.predict(final, S["X_te"] / S["scale"])
                 row.update(E.test_report(S, y_pred))
             runs.append(row)
@@ -80,9 +87,9 @@ def run(name, seeds, tested, only_tested=False, tag=""):
             "std": float(diff.std(ddof=1)), "n_positive": int((diff > 0).sum())}
     for r in runs:   # keep the JSON small: drop the full confusion matrices per run
         r.pop("test_confusion_matrix", None)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     suffix = f"_{tag}" if tag else ""
-    (OUT_DIR / f"mlp_{name}_seeds{suffix}.json").write_text(
+    (out_dir / f"mlp_{model_name}_{name}_seeds{suffix}.json").write_text(
         json.dumps({"dataset": name, "seeds": list(seeds), "summary": summary, "runs": runs},
                    indent=2))
 
@@ -108,5 +115,19 @@ if __name__ == "__main__":
     ap.add_argument("--only-tested", action="store_true",
                     help="skip the validation-only candidates")
     ap.add_argument("--tag", default="", help="suffix for the output file")
+    ap.add_argument("--model", choices=["original", "dropout"],
+                    default="original")
+    ap.add_argument("--dropout", type=float, default=0.1)
     a = ap.parse_args()
-    run(a.dataset, range(a.seeds), a.test.split(","), a.only_tested, a.tag)
+    if not 0 <= a.dropout < 1:
+        ap.error("--dropout must be at least 0 and less than 1")
+
+    run(
+        a.dataset,
+        range(a.seeds),
+        a.test.split(","),
+        a.only_tested,
+        a.tag,
+        model_name=a.model,
+        dropout=a.dropout,
+    )
