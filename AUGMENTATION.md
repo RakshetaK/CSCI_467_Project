@@ -20,7 +20,7 @@ Both preprocessing pipelines already normalize position and size. NIST stretches
 | `thickness` | thicker or thinner pen (dilate/erode), 30% of digits | OptDigits |
 | `order` | shuffle stroke order and reverse one stroke, 50% of multi-stroke digits | PenDigits |
 
-`strength` multiplies all of the magnitudes above.
+`strength` multiplies the rotate, shear and wobble magnitudes. The thickness and order probabilities stay the same.
 
 ## Experimental protocol
 
@@ -75,10 +75,24 @@ The single-seed numbers above can be lucky or unlucky, so we reran both MLPs wit
 | all, strength 1 | 98.88 ± 0.16% | 97.74 ± 0.24% |
 | all, strength 1.5 | 98.54 ± 0.12% | 97.64 ± 0.14% |
 
-- **OptDigits: the gain is real, but smaller than one run suggested.** Wobble improved every seed, by +1.49 ± 0.32 points. The single-seed +2.1 was inflated because seed 0 had the weakest baseline (95.55%).
+The ± above is how much each setting's accuracy varies between seeds, not its effect. To get the effect, subtract each seed's no-augmentation accuracy from that seed's augmented accuracy:
+
+**Validation gain over no augmentation** (percentage points, mean ± std of the 5 per-seed differences; in brackets, seeds improved):
+
+| Transform | OptDigits | PenDigits |
+|---|---|---|
+| rotate | +0.87 ± 0.50 (5/5) | **+0.33 ± 0.47 (4/5)** |
+| shear | +0.53 ± 0.39 (5/5) | +0.21 ± 0.30 (4/5) |
+| wobble | **+1.42 ± 0.56 (5/5)** | +0.15 ± 0.39 (3/5) |
+| thickness / order | +0.36 ± 0.61 (4/5) (thickness) | −0.73 ± 0.53 (1/5) (order) |
+| all, strength 0.5 | +1.18 ± 0.27 (5/5) | −0.41 ± 0.58 (1/5) |
+| all, strength 1 | +1.40 ± 0.49 (5/5) | −0.49 ± 0.60 (1/5) |
+| all, strength 1.5 | +1.06 ± 0.50 (5/5) | −0.60 ± 0.47 (1/5) |
+
+- **OptDigits**: the gain is real, but smaller than one run suggested.** Wobble improved every seed, by +1.49 ± 0.32 points. The single-seed +2.1 was inflated because seed 0 had the weakest baseline (95.55%).
 - **PenDigits: no clear gain.** The best transform on validation (rotate) adds +0.22 ± 0.28 points on test, smaller than the variation between seeds.
 - **Seed spread:** augmentation also roughly halves how much results vary between seeds, so models trained with it are more stable.
-- **Stroke order is the worst transform on every seed.**
+- **Stroke order hurts PenDigits.** Among single transforms it has the lowest validation accuracy on all 5 seeds, and it is below no augmentation on 4 of 5 (−0.73 ± 0.53 points). Every "all" combination on PenDigits includes order, which is why all three fall below no augmentation.
 
 ## Figures
 
